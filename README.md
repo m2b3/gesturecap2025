@@ -1,262 +1,357 @@
+# GestureCap OSC
 
-# GestureCap: Google Summer of Code 2025
+Run MediaPipe locally, route gesture data in Max/MSP, and control audio, visual, or other parameters.
 
-GestureCap is a real-time system that uses computer vision and sound synthesis to turn hand gestures into sound controls. It lets users create and shape sounds interactively through their hand movements.
+GestureCap OSC packages the MediaPipe tracker so it can run locally without sending camera data to a cloud service. The tracker can be launched directly from Max/MSP, embedded in a Max Project, or included in a standalone application.
 
-## Introduction
+The repository connects three main stages:
 
-This year, our work on GestureCap focused on improving responsiveness and accuracy across the system. A major part of the effort went into precise latency measurement, since in HCI systems latency defines the gap between a user’s intended action and the system’s audio or visual response. To measure this, we built a setup using a Teensy microcontroller that directly monitors the audio signal through analog input. This allows us to capture the delay between a hand gesture making contact with a surface and the resulting sound output. The latency is measured from two timestamps on a shared clock based on electrical signals that are directly/indirectly triggered at the same time as the hand gesture and audio output.
-
-We also reworked the GestureCap pipeline by moving from a multithreaded to a multiprocessing approach, giving more efficient use of system resources and reducing processing delays. 
-
-In addition, we introduced a calibration system for real-time trigger detection, which ensures accurate and consistent measurements across different test runs. With these optimizations, GestureCap now delivers faster and more reliable gesture-to-sound interaction, especially when paired with a high FPS camera.
-
-
-
-## Contributions
-
-### Latency Measurement system
-
-This year, we built a new latency measurement setup to get more accurate and reliable results. The Teensy 4.1 directly timestamps both the trigger event (electrical contact) and the audio detection, ensuring that there are no in-between communication delays that could distort the readings.
-
-By monitoring the audio signal either through a direct AUX connection or a microphone input, the system captures the true end-to-end latency from gesture to sound output. This setup removes errors from USB or serial communication timing and gives a clean, consistent measurement.
-
-Combined with the updated multiprocessing pipeline and a calibration system for real-time trigger detection, our latency measurements are now precise and consistent across multiple hardware setups, from high-performance desktops to standard laptops.
-
-### Parallelization
-
-This pipeline sets up a two-process, shared-memory video processing system for low-latency hand-tap detection and OSC triggering. 
-
-The producer process captures frames from a FLIR camera, measures acquisition and conversion times, and writes each frame into one of two pre-allocated shared memory buffers, switching between them to avoid overwriting in-use data. It also updates shared timing values and a timestamp indicating when the frame was captured. 
-
-The consumer process continuously reads the latest available frame from shared memory, runs the hand pose detector, and applies a tap detection algorithm based on pre-loaded calibration parameters. When a valid tap is detected, it sends an OSC trigger message and logs timing metrics (frame age, camera read time breakdown, and detection time) to a CSV file. 
-
-The system uses Python’s multiprocessing shared memory and Value objects for fast, lock-free data transfer, ensuring minimal frame latency between capture and detection. The design allows the camera capture and the pose detection to run in parallel without blocking each other. 
-
-### Calibration System  
-
-We implemented a **real-time calibration system** to make trigger detection both accurate and consistent. The goal is to ensure the system reacts **exactly when the user makes a trigger gesture**, without firing early or with noticeable delay.  
-
-During calibration, the system:  
-1. Records the average vertical position (*y*-coordinate) of the hand landmarks when the hand is resting on the surface.  
-2. Measures the natural pixel noise from Mediapipe’s tracking.  
-3. Sets the detection threshold using the formula: `Threshold = Mean Rest Position + (3 × Standard Deviation)`  
-
-This approach ensures the threshold stays far enough from the resting noise to prevent false positives, while still low enough to trigger instantly when the user’s hand actually makes contact.  
-
-This setup is currently used for **surface trigger detection**, but the same logic can be adapted for other cases, for example, mapping gestures between two points in space for range-based interactions.  
-
-The calibration can be repeated anytime and adapts automatically to changes in camera alignment, lighting, or hand position, keeping detection **accurate and consistent across sessions and hardware setups**.  
-
-## Results
-
-With a high-FPS camera and a good GPU, we are able to achieve a median latency of 13ms.
-
-#### Camera: [Blackfly S BFS-U3-04S2C](https://www.flir.fr/products/blackfly-s-usb3/?vertical=machine+vision&segment=iis)
-
- - This is a 522 FPS USB-3 based camera
- - As this camera has a bunch of configurable parameters, the corresponding wrapper class uses the ones fitting this model the best. Therefore these parameters should be adapted if another model is used.
-
-#### Laptop : ASUS TUF A15, an RTX-4060 based laptop, with 16GB of RAM and Ryzen 9 CPU.
-
-
-## Latency Measurement Instructions
-
-### 1. Software Setup (GPU Configuration)
-
-**Boost GPU clocks before starting experiments:**
-```bash
-sudo nvidia-smi -lgc=3000,3000 && sudo nvidia-smi -lmc 8000,8000
+```text
+Local MediaPipe tracking
+        ↓ OSC — 127.0.0.1:11111
+Gesture routing matrix
+        ↓
+12 custom parameter dials
+        ↓
+Audio, visuals, or other processes
 ```
 
-**Check GPU clocks:**
-```bash
-nvidia-smi -q -d CLOCK
+By default, tracking and OSC communication stay on the local machine. Camera frames are processed locally and only landmark data is sent to Max.
+
+![GestureCap OSC demonstration](media/gesture-cap-demo.gif)
+
+> **Which download?** The packaged tracker is not in the Git repository: it is attached to each [GitHub Release](https://github.com/mikaelmolliex/gesturecap-osc/releases/latest).
+>
+> - **To use it in Max:** download `gesturecap-osc-vX.Y.Z-macos-arm64-complete.zip`, the whole project with the tracker in place. See [Quick Start](#quick-start--complete-project-no-python-installation).
+> - **To embed the tracker elsewhere** (your own patch, Max Project, standalone or OSC application): download `gesturecap-tracker-macos-arm64.zip`. See [Tracker-Only Download](#tracker-only-download-and-manual-integration).
+> - **A clone of this repository**, "Code → Download ZIP", and the "Source code" archives that GitHub adds to every release contain the source only, without the tracker: the patch then shows "Tracker not found".
+
+---
+
+## Requirements
+
+- A Mac with Apple silicon (M1 or later, including MacBook Air, MacBook Pro, Mac mini, iMac, Mac Studio and Mac Pro)
+- macOS 14 Sonoma or later
+- Max 9 (tested with Max 9.1.2)
+- A camera (built-in or USB)
+
+Python is not required: the packaged tracker carries its own runtime. Intel Macs and Windows are not supported yet; they need separate builds of the tracker.
+
+---
+
+## Quick Start — Complete Project, No Python Installation
+
+The recommended download is the ready-to-run package:
+
+```text
+gesturecap-osc-v0.2.0-macos-arm64-complete.zip
 ```
 
-**Reset GPU clocks after experiment:**
-```bash
-sudo nvidia-smi --reset-memory-clocks && sudo nvidia-smi --reset-gpu-clocks
+1. Download the complete package from the [latest GitHub Release](https://github.com/mikaelmolliex/gesturecap-osc/releases/latest).
+2. Unzip it.
+3. Open `max/GestureCap_Tracker_Test.maxpat` in Max.
+4. Turn the camera on in the patch, and click **Allow** when macOS asks whether Max may use the camera.
+
+The complete package already contains the signed and notarized tracker at `dist/doublehand_mp/doublehand_mp`. No tracker folder needs to be moved.
+
+While the tracker starts, the hand view shows each step, then "Camera ready. Show your hands to the camera." In our tests on a MacBook Pro M1 Max, the first hand arrived about 1 second after turning the camera on. The very first launch on a computer is slower (about 30 seconds) while macOS checks the new files.
+
+If you only need the tracker for another Max Project, standalone, or OSC application, use the smaller tracker-only asset described in [Tracker-Only Download and Manual Integration](#tracker-only-download-and-manual-integration).
+
+### What changed since v0.1.0
+
+- One tracker process instead of three, without matplotlib: about 1 second to the first hand instead of about 30, half the memory.
+- One launcher, `run_mediapipe.js`, for a regular patch, a Max Project and a standalone application. The tracker never keeps running without Max, even after a crash.
+- The hand view shows the start-up steps and plain messages for the camera permission, a missing camera or a missing tracker. The tracker no longer opens its own window.
+- Hand colours can be set from the patch (`lefthandcolor`, `righthandcolor`).
+- License: GPL-3.0-or-later (see [License](#license)).
+
+---
+
+## Why This Repository
+
+The main goal is to make a MediaPipe-based gesture pipeline portable and practical inside Max/MSP applications:
+
+- Run hand tracking locally and privately
+- Launch the packaged tracker from Max
+- Embed the tracker in a Max Project or standalone application
+- Visualize MediaPipe landmarks inside Max
+- Route gesture axes to 12 destination parameters
+- Calibrate and shape each parameter with custom JSUI dials
+- Reuse the routing matrix with OSC, USB, or Bluetooth controllers
+
+---
+
+## Main Components
+
+### MediaPipe Tracker
+
+The packaged tracker runs MediaPipe and OpenCV locally. It supports up to two hands with 21 landmarks per hand and sends X, Y, and Z values to:
+
+```text
+/hand/left
+/hand/right
 ```
 
-**Run scripts with GPU:**
-Use your system's GPU execution command for all main Python scripts. For NVIDIA Optimus systems:
-```bash
-prime-run python latency_mp.py
+Default OSC destination:
+
+```text
+127.0.0.1:11111
 ```
 
-**Scripts Involved:**
-- `latency_measurement/preview_flircam.py` – camera positioning
-- `latency_measurement/calibration.py` – set reference line and calibration distance
-- `latency_measurement/latency_mp.py` – latency testing
-- `latency_measurement/log_serial.py` – serial logging from Teensy
-- `data_cleanup/join_tables.py` – combine latency logs into a CSV
+The tracker has no window of its own: `mediapipe_handdraw.js` renders the landmarks inside Max, shows the tracker's start-up steps and camera messages, and accepts `lefthandcolor r g b a` and `righthandcolor r g b a` to set the colour of each hand (neutral greys by default). See [Max/MSP Integration](docs/max-integration.md).
 
-### 2. Audio Setup
+### Gesture Routing Matrix
 
-- Connect AUX cable from your computer to the speaker
-- Place the microphone sensor close to the speaker membrane
+The routing matrix is designed primarily around MediaPipe data.
 
-### 3. Teensy Setup – Microphone + Speaker Mode
+![GestureCap OSC routing matrix](media/routing-matrix.png)
 
-- Connect Teensy pins: GND → Ground, 3V → VCC, A0 → Pin 23 (or whichever analog pin you configure)
-- Confirm selected pin matches the Teensy code
-- Upload the `raw_data_plot` code to the Teensy to check values in silent conditions
-- Set the threshold in `latency.ino` comfortably above the silent baseline level
-- Test the setup by tapping the microphone and observing the readings
+Primary modes:
 
-### 4. Teensy Setup – Raw AUX Analog Mode
+- **Hands** — direct access to the 21 landmarks of each hand
+- **Clusters** — grouped MediaPipe sources for higher-level gesture control
 
-- Use an open-ended AUX wire: Ground terminal → GND on Teensy, Positive terminal → Analog pin (currently Pin 23)
-- Repeat the steps for Teensy code and `raw_data_plot` upload
-- Set threshold in `latency.ino` comfortably above silent readings
+Additional controller modes:
 
-### 5. Threshold Configuration
+- **Wearable** — OSC data from wearable controllers
+- **Gamepad** — USB or Bluetooth exploration and parameter control
+- **Mouse** — manual exploration, testing, and parameter control
 
-**Setting Limits in latency.ino:**
-- Lower limit: theoretical minimum latency minus a few ms for margin
-- Upper limit: theoretical maximum latency plus a few ms
-- This prevents spurious readings outside expected bounds
+Each mode preserves its own active sources, selections, and mappings.
 
-**Current Reference Values:**
-- Raw analog AUX: threshold = 30
-- Microphone + speaker: threshold = 80
+#### Matrix messages
 
-*Note: These values were determined by observing silent readings with `raw_data_plot`. Adjust if you notice false positives or missed taps.*
+The matrix accepts the following control messages:
 
-### 6. Physical Setup – Hand Tap Sensor
+| Message | Behavior |
+| --- | --- |
+| `mode hands` | Selects the Hands mode. Replace `hands` with `clusters`, `wearable`, `gamepad`, or `mouse` to select another mode. |
+| `clear` | Resets LEDs, gates, selections, and mappings for the current mode. Colors are preserved. |
+| `clearall` | Resets states and mappings for every mode. Colors are preserved. |
+| `clearmappings` | Clears only the mappings for the current mode. Active LEDs, gates, and selections are preserved. |
+| `rightborderactive $1` | Sets the active-border value for the right-hand side. |
+| `leftborderactive $1` | Sets the active-border value for the left-hand side. |
+| `rightborderinactive $1` | Sets the inactive-border value for the right-hand side. |
+| `leftborderinactive $1` | Sets the inactive-border value for the left-hand side. |
+| `rightbgactive $1` | Sets the active-background value for the right-hand side. |
+| `leftbgactive $1` | Sets the active-background value for the left-hand side. |
+| `rightbginactive $1` | Sets the inactive-background value for the right-hand side. |
+| `leftbginactive $1` | Sets the inactive-background value for the left-hand side. |
+| `rightcolor $1` | Sets the right-hand display color value. |
+| `leftcolor $1` | Sets the left-hand display color value. |
 
-- Paste aluminum foil at the edge of a flat surface
-- Connect any Teensy GND pin to the foil using an alligator clip/wire
-- Connect a wire to the buttonPin (currently Pin 2)
-- Attach this wire to the side of your left pinky finger, minimizing obstruction of the back of your hand
-- Connect the Teensy to your computer via USB
+In Max message boxes, `$1` is replaced by the value sent to the message.
 
-### 7. Camera Setup
+See [Gesture Routing Matrix](docs/routing-matrix.md) for messages, outputs, colors, and state behavior.
 
-- Connect the FLIR camera to your computer
-- Run camera positioning script:
-```bash
-prime-run python preview_flircam.py  # or your GPU command
-```
-- Adjust camera so foil edge is parallel to the reference line
-- Press 'q' to close
+### Custom Parameter Dials
 
-### 8. Calibration
+Twelve reusable JSUI dials process normalized controller data through:
 
-```bash
-prime-run python calibration.py  # or your GPU command
-```
+![GestureCap OSC custom parameter dials](media/custom-dials.png)
 
-- Click twice along the foil edge with maximum precision
-- Keep left hand vertical on surface with pinky resting sideways on foil
-- Script measures distance between Avg(y-coord(17 to 20)) and reference line for 1 second
-- Ensure right hand is not visible during measurement
-
-### 9. Calibration Verification
-
-```bash
-prime-run python latency_mp.py  # or your GPU command
+```text
+Raw Input
+→ Near / Far
+→ Invert
+→ Exponent
+→ Playable Range
+→ Unit Display
+→ Triggers
 ```
 
-**Run these tests:**
-- **Hover test:** Taps should only trigger when hand is very close to foil (< few mm)
-- **Rapid taps test:** Tap rapidly - false positives should be rare (about 1 in 7 or better)
-- **Still hand test:** Rest hand sideways on surface - no taps should register when stationary
+See [Custom JSUI Dials](docs/custom-dials.md) for messages, outlets, and display behavior.
 
-*If tests fail, repeat calibration and adjust camera exposure in `flircam.py` or room lighting.*
+---
 
-### 10. Audio Software Setup (PureData)
+## Tracker-Only Download and Manual Integration
 
-- Open PureData and load `beep.pd`
-- Set frequency to 200 Hz
-- Go to Audio Settings: select AUX output device, set delay = 3 ms
-- Test by pressing button in PureData to confirm sound plays from speaker
+Use this section if you cloned or downloaded the repository itself (it does not contain the tracker), or if you want to embed the tracker in your own Max Project, standalone, or OSC application. Users of the complete ready-to-run package can skip this section.
 
-### 11. Data Collection
+### 1. Download the tracker-only asset
 
-**Start the measurement:**
-```bash
-prime-run python latency_mp.py  # or your GPU command
+Download the smaller tracker package from the [latest GitHub Release](https://github.com/mikaelmolliex/gesturecap-osc/releases/latest):
+
+```text
+gesturecap-tracker-macos-arm64.zip
 ```
 
-**In a separate terminal, start logging:**
-```bash
-python log_serial.py
+To use it with this repository:
+
+1. Unzip the archive.
+2. Create `dist/` at the repository root if it is not already present.
+3. Move the extracted `doublehand_mp/` folder into `dist/`.
+
+This installation step is mandatory. The Max launcher cannot start MediaPipe until the executable exists at:
+
+```text
+dist/doublehand_mp/doublehand_mp
 ```
 
-**Configuration:**
-- Script uses `config.json` with these keys:
-  - `device`: Experiment device name
-  - `baud_rate`: Serial connection rate (9600 or 115200)
-  - `method`: Audio detection method description
-  - `frequency`: Audio signal frequency (Hz)
-  - `threshold`: Detection threshold value
-  - `pd_delay`: PureData delay (milliseconds)
-  - `output_method`: Output method (AUX + speaker-mic, direct AUX, etc.)
+The current build is provided for macOS on Apple silicon (`arm64`). It is signed with an Apple Developer ID and notarized by Apple for distribution outside the Mac App Store. Beside the executable, `LICENSE`, `THIRD_PARTY_NOTICES.md` and `licenses/` hold the licenses of the tracker and of everything it embeds.
 
-**Data Collection:**
-- Re-attach wire to pinky
-- Test with a few taps to confirm latencies are logging
-- Restart both scripts and begin experiment
-- Perform approximately 250 taps to obtain ~200 valid latency samples
+The optional checksum asset is:
 
-### 12. Data Processing
-
-```bash
-prime-run python join_tables.py --tablea path/to/TableA.csv \
-    --tableb path/to/TableB.csv --out path/to/final.csv --tol_ms 50
+```text
+gesturecap-tracker-macos-arm64.zip.sha256
 ```
 
-**Output:**
-- Two files saved: `TableA.csv`, `TableB.csv`
-- `join_tables.py` handles false positives/negatives automatically
-- Final CSV contains total latency and breakdown of internal latencies for each tap
+To verify the download, place the ZIP and checksum file together, then run:
 
-### 13. Optional – Pre-Tap Frame Capture
-
-In the `latency_mp.py` script, set `SAVE_FRAMES = True`
-
-
-- Saves `LAST_N_FRAMES` before tap detection (default to `7`)
-- Wait at least 500ms between taps (saving 7 frames require 500ms)
-
-### 14. Cleanup
-
-- Disconnect the FLIR camera
-- Disconnect the Teensy from USB
-- Reset GPU clocks to default settings:
 ```bash
-sudo nvidia-smi --reset-memory-clocks && sudo nvidia-smi --reset-gpu-clocks
+shasum -a 256 -c gesturecap-tracker-macos-arm64.zip.sha256
 ```
 
-## For Future Contributors:
+The expected result is:
 
-### Multiprocessing Integration
-The multiprocessing implementation from this GSoC project needs to be integrated into the original GestureCap repository: [m2b3/gesturecap](https://github.com/m2b3/gesturecap)
+```text
+gesturecap-tracker-macos-arm64.zip: OK
+```
 
-Future contributors should focus on merging this multiprocessing code into the main codebase and ensuring it maintains project integrity while improving performance.
+The checksum verification is recommended but is not required to run the tracker. The archive contains `doublehand_mp/`; it does not create the parent `dist/` directory for you.
 
-### Optimization: Multiple MediaPipe Workers
-Currently, the consumer process handles both MediaPipe frame processing and OSC signal production. This can be further optimized by separating these tasks:
+The final project structure for the standard ready-to-run repository must be:
 
-- **MediaPipe Worker Pool:** Create multiple MediaPipe processors that work in parallel to extract landmarks from frames as soon as they become available
-- **OSC Signal Process:** A separate process that takes landmarks from the worker pool, maps them to gestures, and sends OSC signals
+```text
+gesturecap-osc/
+├── dist/
+│   └── doublehand_mp/
+│       ├── doublehand_mp
+│       └── _internal/
+└── max/
+    ├── GestureCap_Tracker_Test.maxpat
+    ├── run_mediapipe.js
+    ├── mediapipe_handdraw.js
+    ├── gesture_mapper_ui_multimode_extended.js
+    └── custom.dial.js
+```
 
-### Dockerization
-The project should be containerized using Docker to resolve dependency issues with the Spinnaker SDK. Consider using UV for faster Python package management.
-Key Requirements:
+The complete `_internal/` directory must remain beside the `doublehand_mp` executable. Do not move the executable by itself.
 
-- Proper GPU passthrough configuration to maintain low-latency performance
-- Hardware device access for camera and audio interfaces
-- USB device passthrough for Teensy/serial connections
+On first launch, macOS may display its normal confirmation and camera-permission dialogs. If Gatekeeper reports that it cannot verify the tracker, confirm that you downloaded the current Release asset and that the SHA-256 verification succeeds. Do not replace the release signature with an ad-hoc signature.
 
+### 2. Test with the included Max patch
 
-## About Me
+```text
+max/GestureCap_Tracker_Test.maxpat
+```
 
-Deepansh is an undergraduate Computer Science and Engineering Student from India. He has a strong passion for Robotics, Perception and HCI-systems.
-Additionally, he holds the position of core member in a Robotics Research and Development Society called A.T.O.M Robotics Lab at his college. 
-Deepansh enjoys learning new technologies, building cool things, and automating tasks.
+**Folder access.** macOS protects the Desktop, Documents and Downloads folders. If the repository is in one of them, macOS asks whether Max may access that folder: click **Allow**, otherwise Max cannot load the patch's scripts (`.js` files) and the hand view, routing matrix and dials stay empty. If you clicked Don't Allow, turn Max on in System Settings > Privacy & Security > Files & Folders, then reopen the patch. A folder outside these three (for example `~/gesturecap-osc`) needs no permission.
 
+### 3. Enable the camera/video control
 
+Max launches the packaged tracker. The tracker sends MediaPipe landmarks to the visualizer embedded in the Max patch.
 
+The first time, macOS asks whether Max may use the camera: click **Allow**. The tracker waits up to 60 seconds for this answer, then starts by itself. If nobody answers within 60 seconds, click Allow anyway, then turn the camera off and on again. If access was denied, turn Max on in System Settings > Privacy & Security > Camera: macOS then offers to quit and reopen Max, after which the camera works.
+
+If the camera goes away while tracking (another app takes it, or you switch to another user account), the tracker waits for it and resumes by itself; the hand view shows "Camera unavailable" meanwhile.
+
+### Tracker paths by integration mode
+
+One launcher, [`max/run_mediapipe.js`](max/run_mediapipe.js), works in a regular patch, a Max Project and a standalone application. It finds the tracker by itself, going up at most four folders from the launcher and looking for `tracker/doublehand_mp/` or `dist/doublehand_mp/`, then inside `YourApp.app/Contents/Resources/tracker/`. The Max console shows the path it found, or every place it searched.
+
+| Context | Where to put the tracker |
+| --- | --- |
+| This repository (regular patch) | `dist/doublehand_mp/` or `tracker/doublehand_mp/` at the repository root |
+| Max Project | `tracker/doublehand_mp/` **beside** the project folder, never inside it: a Max Project moves every file inside its folder into its own subfolders, which breaks the tracker |
+| Standalone application | `YourApp.app/Contents/Resources/tracker/doublehand_mp/` |
+
+The tracker never keeps running without Max: turning the camera off, closing the patch or quitting Max stops it, and if Max crashes, the tracker stops by itself within about a second.
+
+In every integration mode, keep the complete `_internal/` directory beside the `doublehand_mp` executable.
+
+Embedding the signed tracker does not automatically sign or notarize the surrounding standalone application. The complete `.app` and its final distribution archive must be signed and notarized separately before public distribution.
+
+See [Max/MSP Integration](docs/max-integration.md#universal-launcher) for the launcher's messages and the start-up messages shown in the patch.
+
+---
+
+## Packaged Tracker and `dist/`
+
+The packaged tracker is distributed as a GitHub Release asset, `gesturecap-tracker-macos-arm64.zip`, not in the Git repository. Place the extracted `doublehand_mp/` folder in `dist/` (or `tracker/`) at the repository root; both folders are ignored by Git.
+
+The `v0.1.0` tag is the exception: for that ready-to-run milestone, `dist/doublehand_mp/` was included in the release commit.
+
+Release workflow:
+
+1. Build `doublehand_mp/` from the committed PyInstaller specification, then add the licence texts with `tools/collect_licenses.py`.
+2. Sign the release build with a Developer ID Application identity and hardened runtime.
+3. Verify the executable and test the complete generated directory.
+4. Compress the signed `doublehand_mp/` directory as `gesturecap-tracker-macos-arm64.zip`.
+5. Submit that exact archive to Apple's notary service.
+6. Generate and verify `gesturecap-tracker-macos-arm64.zip.sha256`.
+7. Build the complete package: the repository at the release tag with the same signed tracker in `dist/doublehand_mp/`, compressed as `gesturecap-osc-vX.Y.Z-macos-arm64-complete.zip`, with its checksum. It needs no second notarization: Apple's notarization covers the tracker's signed files wherever they are copied.
+8. Attach both archives, their checksums and the FFmpeg source archive to a GitHub Release.
+9. Keep the release archives and checksums outside Git history.
+
+The unpacked tracker is approximately 180 MB (217 MB for `v0.1.0`). The release archive is smaller because it is compressed.
+
+The current packaged tracker is built for macOS on Apple silicon (`arm64`) and needs macOS 14 or later. Intel Macs and Windows require separate builds and release assets.
+
+Developers who want to run from Python source can use the repository's Python environment. See [Build Tracker on macOS](docs/build-tracker.md) for the PyInstaller workflow.
+
+---
+
+## Main Files
+
+```text
+max/GestureCap_Tracker_Test.maxpat       Main Max/MSP demonstration patch
+max/run_mediapipe.js                     Tracker launcher (patch, Max Project, standalone)
+max/mediapipe_handdraw.js                Hand view: landmarks, start-up steps, camera messages
+max/gesture_mapper_ui_multimode_extended.js
+                                         Gesture routing matrix
+max/custom.dial.js                       Custom parameter dial
+doublehand_mp.py                         Tracker source (Python)
+doublehand_mp.spec                       PyInstaller build recipe
+tools/collect_licenses.py                Adds the license texts to a packaged tracker
+dist/doublehand_mp/                      Packaged tracker: in the complete package,
+                                         not in a clone (see Releases)
+```
+
+---
+
+## macOS Standalone Deployment
+
+For a standalone application, the tracker can be embedded at:
+
+```text
+YourApp.app
+└── Contents
+    └── Resources
+        └── tracker
+            └── doublehand_mp/
+                ├── doublehand_mp
+                └── _internal/
+```
+
+Camera access may require `NSCameraUsageDescription`, a camera entitlement, application signing, and a TCC permission reset during development. Embedding the already signed tracker does not sign or notarize the surrounding Max standalone application: the complete `.app` and its final distribution archive must follow their own Developer ID signing and notarization workflow.
+
+See [macOS Camera Permissions](docs/macos-camera-permissions.md) for the complete workflow.
+
+---
+
+## Credits
+
+GestureCap OSC builds on two earlier Google Summer of Code projects of the [INCF](https://www.incf.org/) organization:
+
+- [GestureCap](https://github.com/m2b3/gesturecap) (2024), by **Louis Martinez**: the original hand-gesture-to-sound pipeline, released under the GPL-3.0.
+- [GestureCap 2025](https://github.com/m2b3/gesturecap2025) (2025), by **Deepansh Goel**, with webcam input by **Shiv Patil**: the latency work and multiprocessing pipeline from which this repository is forked.
+
+This repository, by **Mikaël Molliex**, includes work developed as part of Google Summer of Code 2026. It extends the pipeline with local OSC integration, Max/MSP routing, a packaged tracker, embedded visualization, and custom parameter interfaces.
+
+---
+
+## Visual Assets
+
+Interface icons are sourced from [Iconoir](https://iconoir.com/).
+
+---
+
+## License
+
+GestureCap OSC is free software, released under the [GNU General Public License, version 3 or later](LICENSE). It derives from GPL-3.0 code (GestureCap, 2024), and the packaged tracker embeds a GPL build of FFmpeg through OpenCV.
+
+Releases up to `v0.1.0` were published under the MIT license.
+
+Third-party components keep their own licenses: see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
