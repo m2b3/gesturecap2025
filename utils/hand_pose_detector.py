@@ -1,3 +1,6 @@
+import logging
+import sys
+
 import cv2
 import mediapipe as mp
 from mediapipe.tasks import python
@@ -6,6 +9,8 @@ from mediapipe.framework.formats import landmark_pb2
 from typing import List
 
 from mediapipe.tasks.python.components.containers import landmark as landmark_module
+
+logger = logging.getLogger(__name__)
 
 from mediapipe.framework.formats import landmark_pb2
 
@@ -39,6 +44,10 @@ class HandPoseDetector:
         """
         self.mp_hands = mp.solutions.hands
         self.mp_drawing = mp.solutions.drawing_utils
+        if device == 'gpu' and sys.platform == 'win32':
+            # MediaPipe raises "GPU Delegate is not yet supported for Windows"
+            logger.warning("GPU delegate is not supported by MediaPipe on Windows, using CPU instead")
+            device = 'cpu'
         base_options = python.BaseOptions(
             model_asset_path='models/hand_landmarker.task',  # You'll need to download this model
             delegate=python.BaseOptions.Delegate.GPU if device == 'gpu' else python.BaseOptions.Delegate.CPU

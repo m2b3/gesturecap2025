@@ -201,7 +201,9 @@ def consumer(shm_name0, shm_name1, cur_idx, stop_event, ts_value,
 
 # ── Main ──────────────────────────────────────────────────────────────────────
 if __name__ == "__main__":
-    mp.set_start_method("forkserver", force=True)
+    # "forkserver" does not exist on Windows, so fall back to "spawn" there
+    start_method = "forkserver" if "forkserver" in mp.get_all_start_methods() else "spawn"
+    mp.set_start_method(start_method, force=True)
 
     size = int(np.prod(FRAME_SHAPE) * np.dtype(FRAME_DTYPE).itemsize)
     shm0 = shared_memory.SharedMemory(create=True, size=size)
