@@ -42,6 +42,11 @@ OSC_PORT = 11111
 
 SHOW_PREVIEW = True   # set to False to disable the landmark preview window
 
+# A webcam can drop a single frame now and then; only stop after this many
+# failed reads in a row instead of shutting the whole pipeline down at once.
+MAX_FAILED_READS = 30
+FAILED_READ_WAIT_S = 0.01
+
 
 # ── MediaPipe hand joint names (index → name) ────────────────────────────────
 # Lowercase MediaPipe HandLandmark enum names — used to build OSC addresses
@@ -101,6 +106,7 @@ def producer(shm_name0, shm_name1, cur_idx, stop_event, ts_value,
     buf0 = np.ndarray(FRAME_SHAPE, dtype=FRAME_DTYPE, buffer=shm0.buf)
     buf1 = np.ndarray(FRAME_SHAPE, dtype=FRAME_DTYPE, buffer=shm1.buf)
 
+    failed_reads = 0
     try:
         while not stop_event.is_set():
             t_start = time.perf_counter()
@@ -108,8 +114,15 @@ def producer(shm_name0, shm_name1, cur_idx, stop_event, ts_value,
             t_end   = time.perf_counter()
 
             if result is None:
-                stop_event.set()
-                break
+                failed_reads += 1
+                if failed_reads >= MAX_FAILED_READS:
+                    print(f"PRODUCER: {failed_reads} failed frame reads in a row, stopping")
+                    stop_event.set()
+                    break
+                print(f"PRODUCER: frame read failed ({failed_reads}/{MAX_FAILED_READS}), retrying")
+                time.sleep(FAILED_READ_WAIT_S)
+                continue
+            failed_reads = 0
 
             frame, _ts, (t_frameacq, t_getts, t_frameconv) = result
 
